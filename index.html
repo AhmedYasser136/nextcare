@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>بحث متعدد الكلمات في ملف إكسل (بدون سيرفر)</title>
+  <!-- SheetJS لقراءة ملفات Excel في المتصفح -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root { --gap: 12px; --radius: 14px; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Noto Sans Arabic", "Segoe UI Emoji"; margin: 0; background: #0b1020; color: #eef2ff; }
+    .wrap { max-width: 1200px; margin: 24px auto; padding: 0 16px; }
+    .card { background: #121737; border: 1px solid #1f2651; border-radius: var(--radius); padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.25); }
+    h1 { font-size: 22px; margin: 0 0 10px; }
+    p.hint { margin: 8px 0 0; color: #c8d1ffb3; font-size: 14px; }
+    .controls { display: grid; grid-template-columns: 1.2fr 0.8fr 0.8fr auto; gap: var(--gap); margin-top: var(--gap); align-items: center; }
+    .controls label { font-size: 13px; color: #c8d1ff; }
+    .controls input[type="text"], .controls select { width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid #2a336c; background: #0e1440; color: #eaf0ff; outline: none; }
+    .controls input::placeholder { color: #9fb1ff80; }
+    .controls .file { display:flex; align-items:center; gap:10px; }
+    .controls button { padding: 10px 14px; border-radius: 12px; border: 1px solid #303a7a; background: #1b2360; color: #eaf0ff; cursor: pointer; }
+    .controls button:hover { background: #24308a; }
+    .badges { display:flex; flex-wrap:wrap; gap:8px; margin-top: 10px; }
+    .badge { background:#101641; border:1px solid #2a336c; padding:6px 10px; border-radius:999px; font-size:12px; color:#c8d1ff }
+    .table-wrap { overflow:auto; border: 1px solid #1f2651; border-radius: var(--radius); margin-top: 14px; }
+    table { width: 100%; border-collapse: collapse; }
+    thead th { position: sticky; top: 0; background: #0d1340; z-index: 1; }
+    th, td { border-bottom: 1px solid #1f2651; padding: 10px 12px; text-align: right; white-space: nowrap; }
+    tbody tr:hover { background: #0f1650; }
+    mark { background: #ffee0080; color: #111; padding: 0 2px; border-radius: 4px; }
+    .footer { display:flex; gap:10px; align-items:center; justify-content: space-between; margin-top: 10px; color: #c8d1ff; font-size: 13px; }
+    .hidden { display:none; }
+    .dropzone { border: 1.5px dashed #3a4596; border-radius: 12px; padding: 16px; text-align: center; color: #bfc9ff; background: #0d1449; }
+    .dropzone.dragover { background:#0b1140; border-color:#6f7cff; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>صفحة رفع ملف والبحث بعدة كلمات (AND/OR)</h1>
+      <div class="controls">
+        <div class="file">
+          <label for="file">📥 اختر ملف Excel</label>
+          <input id="file" type="file" accept=".xlsx,.xls,.csv" />
+        </div>
+        <div>
+          <label for="sheetSel">الورقة (Sheet)</label>
+          <select id="sheetSel"><option>— لا يوجد —</option></select>
+        </div>
+        <div>
+          <label for="mode">نمط المطابقة</label>
+          <select id="mode">
+            <option value="AND">كل الكلمات (AND)</option>
+            <option value="OR">أي كلمة (OR)</option>
+          </select>
+        </div>
+        <div>
+          <label for="q">ابحث… (افصل بين الكلمات بمسافة)</label>
+          <input id="q" type="text" placeholder="مثال: القاهرة محمد مبيعات" />
+        </div>
+        <button id="btnSearch">بحث</button>
+        <button id="btnClear">مسح</button>
+        <button id="btnExport" title="تصدير النتائج CSV">تصدير النتائج</button>
+      </div>
+      <div class="badges" id="infoBar">
+        <span class="badge" id="fileInfo">لم يتم اختيار ملف</span>
+        <span class="badge" id="rowsInfo">—</span>
+        <span class="badge" id="matchInfo">—</span>
+      </div>
+
+      <div class="dropzone" id="dropzone">يمكنك سحب وإفلات ملف Excel هنا</div>
+
+      <div class="table-wrap hidden" id="tableWrap">
+        <table id="tbl">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+<script>
+/**
+ * وظائف عامة
+ */
+const $ = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => Array.from(r.querySelectorAll(s));
+// const normalize = (v) => (v==null? "" : String(v)).trim();
+// const normalizeFold = (v) => normalize(v).toLocaleLowerCase();
+
+const normalize = (v) => (v==null? "" : String(v)).trim();
+const normalizeFold = (v) => normalizeArabic(normalize(v));
+
+
+
+function normalizeArabic(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[أإآا]/g, "ا")
+    .replace(/[ى]/g, "ي")
+    .replace(/[ة]/g, "ه")
+    .replace(/[ؤ]/g, "و")
+    .replace(/[ئ]/g, "ي");
+}
+
+
+
+
+let BOOK = null;           // مصنف Excel كامل
+let DATA = [];             // بيانات الورقة الحالية كمصفوفة من الكائنات
+let HEADERS = [];          // أسماء الأعمدة الحالية
+
+const els = {
+  file: $('#file'),
+  sheetSel: $('#sheetSel'),
+  q: $('#q'),
+  mode: $('#mode'),
+  btnSearch: $('#btnSearch'),
+  btnClear: $('#btnClear'),
+  btnExport: $('#btnExport'),
+  tableWrap: $('#tableWrap'),
+  thead: $('#tbl thead'),
+  tbody: $('#tbl tbody'),
+  fileInfo: $('#fileInfo'),
+  rowsInfo: $('#rowsInfo'),
+  matchInfo: $('#matchInfo'),
+  dropzone: $('#dropzone')
+};
+
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => resolve(new Uint8Array(e.target.result));
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+async function handleFile(file) {
+  if (!file) return;
+  els.fileInfo.textContent = `الملف: ${file.name}`;
+  const buf = await readFile(file);
+  BOOK = XLSX.read(buf, { type: 'array' });
+  // ملء قائمة الأوراق
+  els.sheetSel.innerHTML = '';
+  BOOK.SheetNames.forEach((name, i) => {
+    const opt = document.createElement('option');
+    opt.value = name; opt.textContent = name;
+    if (i===0) opt.selected = true;
+    els.sheetSel.appendChild(opt);
+  });
+  loadSheet(BOOK.SheetNames[0]);
+}
+
+function sheetToJSON(sheet) {
+  // header:1 للحصول على مصفوفات صفوف خام ثم نبني كائنات بأسماء الأعمدة
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+  if (!rows.length) return {headers: [], data: []};
+  const headers = rows[0].map(h => normalize(h) || 'عمود');
+  const data = rows.slice(1).map(r => {
+    const obj = {}; headers.forEach((h, i) => obj[h] = r[i] ?? '');
+    return obj;
+  });
+  return { headers, data };
+}
+
+function loadSheet(name) {
+  const ws = BOOK.Sheets[name];
+  const { headers, data } = sheetToJSON(ws);
+  HEADERS = headers; DATA = data;
+  els.rowsInfo.textContent = `عدد الصفوف: ${DATA.length.toLocaleString()}`;
+  renderTable(DATA);
+}
+
+function escapeHTML(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c]));
+}
+
+function highlight(text, tokens) {
+  let out = escapeHTML(String(text));
+  tokens.forEach(t => {
+    if (!t) return;
+    const pattern = new RegExp(`(${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig');
+    out = out.replace(pattern, '<mark>$1</mark>');
+  });
+  return out;
+}
+
+function renderTable(rows, tokens = []) {
+  // رأس الجدول
+  els.thead.innerHTML = '<tr>' + HEADERS.map(h => `<th>${escapeHTML(h)}</th>`).join('') + '</tr>';
+  // جسم الجدول
+  const html = rows.map(r => {
+    const tds = HEADERS.map(h => `<td>${highlight(r[h], tokens)}</td>`).join('');
+    return `<tr>${tds}</tr>`;
+  }).join('');
+  els.tbody.innerHTML = html || `<tr><td colspan="${HEADERS.length}">لا توجد بيانات</td></tr>`;
+  els.tableWrap.classList.toggle('hidden', rows.length === 0 && DATA.length === 0);
+}
+
+function doSearch() {
+  const mode = els.mode.value; // AND أو OR
+  const tokens = normalize(els.q.value).split(/\s+/).filter(Boolean);
+  if (!tokens.length) {
+    renderTable(DATA); els.matchInfo.textContent = '—';
+    return;
+  }
+  const toksFold = tokens.map(normalizeFold);
+  const matches = DATA.filter(row => {
+    const valuesFold = HEADERS.map(h => normalizeFold(row[h]));
+    const hit = (tok) => valuesFold.some(v => v.includes(tok));
+    if (mode === 'AND') return toksFold.every(hit);
+    return toksFold.some(hit); // OR
+  });
+  els.matchInfo.textContent = `عدد النتائج: ${matches.length.toLocaleString()}`;
+  renderTable(matches, tokens);
+}
+
+function clearSearch() {
+  els.q.value = '';
+  els.matchInfo.textContent = '—';
+  renderTable(DATA);
+}
+
+function exportCSV(rows) {
+  const sheet = XLSX.utils.json_to_sheet(rows);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, 'Results');
+  const wbout = XLSX.write(book, { bookType: 'csv', type: 'array' });
+  const blob = new Blob([wbout], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'results.csv'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// الأحداث
+els.file.addEventListener('change', (e) => handleFile(e.target.files[0]));
+els.sheetSel.addEventListener('change', (e) => loadSheet(e.target.value));
+els.btnSearch.addEventListener('click', doSearch);
+els.q.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
+els.btnClear.addEventListener('click', clearSearch);
+els.btnExport.addEventListener('click', () => {
+  const q = normalize(els.q.value);
+  if (!q) return exportCSV(DATA);
+  // أعد البحث سريعًا للحصول على نتائج محدثة
+  const mode = els.mode.value; const toks = q.split(/\s+/).filter(Boolean).map(normalizeFold);
+  const matches = DATA.filter(row => {
+    const valuesFold = HEADERS.map(h => normalizeFold(row[h]));
+    const hit = (tok) => valuesFold.some(v => v.includes(tok));
+    return mode === 'AND' ? toks.every(hit) : toks.some(hit);
+  });
+  exportCSV(matches);
+});
+
+// دعم السحب والإفلات
+['dragenter','dragover'].forEach(evt => {
+  els.dropzone.addEventListener(evt, (e) => { e.preventDefault(); e.stopPropagation(); els.dropzone.classList.add('dragover'); });
+});
+['dragleave','drop'].forEach(evt => {
+  els.dropzone.addEventListener(evt, (e) => { e.preventDefault(); e.stopPropagation(); els.dropzone.classList.remove('dragover'); });
+});
+els.dropzone.addEventListener('drop', (e) => {
+  const file = e.dataTransfer.files?.[0];
+  if (file) { els.file.files = e.dataTransfer.files; handleFile(file); }
+});
+</script>
+</body>
+</html>
